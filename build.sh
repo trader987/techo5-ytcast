@@ -15,7 +15,7 @@ trap 'rm -rf "$pkg"' EXIT
 cp -a "$rt"/. "$pkg"/
 rm -rf "$pkg/dev" "$pkg/proc" "$pkg/sys" "$pkg/etc/apk"
 mkdir -p "$pkg/app"
-cp app/cast.mjs app/ytcr.mjs app/resolver.py app/jsc-server.cjs "$pkg/app/"
+cp -r app/cast.mjs app/ytcr.cjs app/resolver.py app/jsc-server.cjs app/xml "$pkg/app/"
 cp "$ytdlp" "$pkg/app/yt-dlp"
 tar --owner=0 --group=0 -C "$pkg" -czf out/runtime.tar.gz .
 cp addon.json out/addon.json

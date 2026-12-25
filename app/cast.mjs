@@ -1,12 +1,14 @@
 // The receiver: the device as a screen the YouTube and YouTube Music apps cast to. yt-cast-receiver
-// (ytcr.mjs, MIT) speaks the cast protocol; what the phone asks for is played through the add-on's
+// (ytcr.cjs, MIT) speaks the cast protocol; what the phone asks for is played through the add-on's
 // bridge (main.go, on loopback), and yt-dlp, kept running (resolver.py), finds each video's streams.
-import YouTubeCastReceiver, { Player, PLAYER_STATUSES } from "./ytcr.mjs";
+import ytcr from "./ytcr.cjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+
+const { default: YouTubeCastReceiver, Player, PLAYER_STATUSES } = ytcr;
 
 const BRIDGE = `http://127.0.0.1:${process.env.YTCAST_BRIDGE}`;
 const STATE = process.env.YTCAST_STATE ?? ".";
@@ -181,6 +183,9 @@ setInterval(() => {
 const receiver = new YouTubeCastReceiver(player, {
   device: { name: NAME, screenName: NAME, brand: "TECHO5", model: "Smart Display" },
   dial: { port: DIAL_PORT },
+  // No store: a phone finds the screen over DIAL and pairs on each launch, and node-persist in the bundle
+  // writes before it has set itself up.
+  dataStore: false,
   logLevel: process.env.YTCAST_DEBUG ? "debug" : "info",
 });
 receiver.on("senderConnect", (s) => log(`connected: ${s.name}`));
