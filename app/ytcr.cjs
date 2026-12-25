@@ -32240,7 +32240,7 @@ var require_node_persist = __commonJS({
 // bundle-entry.mjs
 var bundle_entry_exports = {};
 __export(bundle_entry_exports, {
-  DefaultPlaylistRequestHandler: () => DefaultPlaylistRequestHandler_default,
+  DefaultPlaylistRequestHandler: () => DefaultPlaylistRequestHandler_default, // techo5-ytcast: for a test of the session warm-up
   PLAYER_STATUSES: () => PLAYER_STATUSES,
   Player: () => Player_default,
   default: () => dist_default
