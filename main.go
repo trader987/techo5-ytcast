@@ -47,7 +47,7 @@ func main() {
 	}
 	b := &bridge{c: c, ctx: ctx}
 	if st, err := c.DeviceStatus(ctx); err == nil {
-		b.volume = st.Volume
+		b.volume = st.Volume * 100 // the device says 0 to 1
 	}
 	go b.events()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -137,7 +137,7 @@ func (b *bridge) events() {
 		var st addonapi.DeviceState
 		if json.Unmarshal(ev.Data, &st) == nil {
 			b.mu.Lock()
-			b.volume = st.Volume
+			b.volume = st.Volume * 100 // the device says 0 to 1
 			b.mu.Unlock()
 		}
 	}
