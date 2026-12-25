@@ -14,6 +14,12 @@ const BRIDGE = `http://127.0.0.1:${process.env.YTCAST_BRIDGE}`;
 const STATE = process.env.YTCAST_STATE ?? ".";
 const DIAL_PORT = +(process.env.YTCAST_DIAL_PORT ?? 8009);
 const NAME = process.env.YTCAST_NAME || "TECHO5";
+// Every line, the receiver's too, says when (seconds since the add-on started): how long a cast takes
+// is read from the log.
+for (const k of ["log", "info", "debug", "warn", "error"]) {
+  const f = console[k].bind(console);
+  console[k] = (...a) => f((performance.now() / 1000).toFixed(2), ...a);
+}
 const log = (...a) => console.log("[ytcast]", ...a);
 
 // One name for the screen across restarts, so a phone knows it again.
@@ -139,12 +145,29 @@ function resolveOnce(id) {
 // YTCAST_RESOLVE=<id> resolves one video, says what it found and stops: for trying it by hand.
 if (process.env.YTCAST_RESOLVE) {
   const r = await resolveOnce(process.env.YTCAST_RESOLVE);
-  console.log(JSON.stringify(r && { ...r, video: r.video.slice(0, 60), audio: r.audio.slice(0, 60), m4a: r.m4a.slice(0, 60) }));
+  console.log(JSON.stringify(r));
   process.exit(r ? 0 : 1);
 }
 
 class DevicePlayer extends Player {
   id = ""; media = ""; duration = 0;
+  // Whether the phone's queue is YouTube Music's. The YouTube Music app casts through the YouTube
+  // session (theme "cl", like the YouTube app), so the session does not say; its setPlaylist does: a
+  // videoEntry with serializedMdxMetadata, and player params carrying YouTube Music's field ("igYd").
+  // Kept for the queue until the next setPlaylist.
+  music = false;
+  constructor() {
+    super();
+    const q = this.queue, update = q.updateByMessage.bind(q);
+    q.updateByMessage = (message, client) => {
+      if (message?.name === "setPlaylist") {
+        const p = message.payload ?? {};
+        this.music = client?.key === "YTMUSIC" || /serializedMdxMetadata/.test(p.videoEntry ?? "") || /igYd/.test(p.playerParams ?? "");
+        log(`queue from ${this.music ? "YouTube Music" : "YouTube"}`);
+      }
+      return update(message, client);
+    };
+  }
   state = { media: { state: "idle" }, volume: 50 };
   volume = { level: 50, muted: false };
   volumeAt = 0;
@@ -156,7 +179,7 @@ class DevicePlayer extends Player {
     try {
       // YouTube Music is music: its sound alone on the speaker, shown in the strip under the clock as
       // the radio and AirPlay are, with no picture. YouTube's own videos play full screen.
-      const music = video.client?.key === "YTMUSIC" && (r.m4a || r.audio);
+      const music = (this.music || video.client?.key === "YTMUSIC") && (r.m4a || r.audio);
       const p = music
         ? { kind: "audio", url: r.m4a || r.audio, title: r.title, artist: r.artist.replace(/ - Topic$/, "") }
         : { kind: "video", url: r.video, title: r.title };
