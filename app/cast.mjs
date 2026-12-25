@@ -174,6 +174,7 @@ class DevicePlayer extends Player {
 
   async doPlay(video, position) {
     log(`play ${video.id} at ${position}s`);
+    this.asked = Date.now(); this.heard = false;
     const r = await resolveOnce(video.id);
     if (!r) return false;
     try {
@@ -181,7 +182,7 @@ class DevicePlayer extends Player {
       // the radio and AirPlay are, with no picture. YouTube's own videos play full screen.
       const music = (this.music || video.client?.key === "YTMUSIC") && (r.m4a || r.audio);
       const p = music
-        ? { kind: "audio", url: r.m4a || r.audio, title: r.title, artist: r.artist.replace(/ - Topic$/, "") }
+        ? { kind: "audio", url: r.m4a || r.audio, title: r.title, artist: r.artist.replace(/ - Topic$/, ""), skip: true }
         : { kind: "video", url: r.video, title: r.title };
       if (!music && r.audio) p.audio_url = r.audio;
       if (position > 0) p.start_ms = Math.round(position * 1000);
@@ -229,9 +230,20 @@ class DevicePlayer extends Player {
     const was = this.state.media;
     this.state = s;
     const m = s.media;
+    // Next and previous pressed on the device (the strip's swipe, voice, Home Assistant): the phone's
+    // queue moves, as from its own buttons.
+    for (const sk of s.skips ?? []) {
+      if (sk.media !== this.media) continue;
+      log(`${sk.command} from the device`);
+      (sk.command === "previous" ? this.previous() : this.next()).catch((e) => log(sk.command + ":", e.message));
+    }
     if (Date.now() - this.volumeAt > 3000 && Math.abs(s.volume - this.volume.level) >= 1) {
       this.volume = { level: Math.round(s.volume), muted: false };
       this.notifyExternalStateChange().catch(() => {});
+    }
+    if (m.media === this.media && m.state === "playing" && !this.heard) {
+      this.heard = true;
+      log(`playing ${Date.now() - this.asked} ms after the phone asked`);
     }
     if (!this.media || m.media !== this.media || m.state === was.state && m.media === was.media) return;
     if (m.state === "stopped") {
@@ -248,7 +260,7 @@ class DevicePlayer extends Player {
 
 const player = new DevicePlayer();
 try { const s = await bridge("/state"); player.state = s; player.volume = { level: Math.round(s.volume), muted: false }; } catch { /* later */ }
-setInterval(() => player.poll(), 1000);
+setInterval(() => player.poll(), 500);
 // A TV tells the phone where it is every few seconds while it plays: without it the phone's progress
 // bar spins (yt-cast-receiver issue #11).
 setInterval(() => {
@@ -261,7 +273,7 @@ const receiver = new YouTubeCastReceiver(player, {
   // No store: a phone finds the screen over DIAL and pairs on each launch, and node-persist in the bundle
   // writes before it has set itself up.
   dataStore: false,
-  logLevel: "debug", // while it is new: what the phone sends is in the log
+  logLevel: "info", // while it is new: what the phone sends is in the log
 });
 receiver.on("senderConnect", (s) => log(`connected: ${s.name}`));
 receiver.on("senderDisconnect", (s) => log(`disconnected: ${s.name}`));

@@ -126,11 +126,21 @@ type bridge struct {
 	mu     sync.Mutex
 	volume float64 // the device's, in percent
 	vol    chan int
+	skips  []addonapi.MediaSkip // next and previous pressed on the device, until /state hands them on
 }
 
-// events keeps the device's volume as it changes.
+// events keeps the device's volume as it changes, and the skips pressed for the add-on's audio.
 func (b *bridge) events() {
 	for ev := range b.c.Events() {
+		if ev.Event == addonapi.EventMediaSkip {
+			var sk addonapi.MediaSkip
+			if json.Unmarshal(ev.Data, &sk) == nil {
+				b.mu.Lock()
+				b.skips = append(b.skips, sk)
+				b.mu.Unlock()
+			}
+			continue
+		}
 		if ev.Event != addonapi.EventDeviceState {
 			continue
 		}
@@ -238,13 +248,14 @@ func (b *bridge) routes() http.Handler {
 		defer cancel()
 		ms, err := b.c.MediaStatus(ctx)
 		b.mu.Lock()
-		vol := b.volume
+		vol, skips := b.volume, b.skips
+		b.skips = nil
 		b.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"media": ms, "volume": vol})
+		_ = json.NewEncoder(w).Encode(map[string]any{"media": ms, "volume": vol, "skips": skips})
 	})
 	return m
 }
