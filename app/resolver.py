@@ -48,15 +48,38 @@ def _run_js_runtime(self, stdin):
 jsc_node.NodeJCP._construct_stdin = _construct_stdin
 jsc_node.NodeJCP._run_js_runtime = _run_js_runtime
 
-ydl = yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True, "cachedir": os.path.join(os.environ.get("YTCAST_STATE", "."), "yt-cache"),
-    # Not every language's machine translation of the captions: thousands of addresses built for nothing.
-    "extractor_args": {"youtube": {"skip": ["translated_subs"]}}, "js_runtimes": {"node": {"path": os.environ["NODE"]} if os.environ.get("NODE") else {}}})
+def _ydl(**youtube):
+    return yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True,
+        "cachedir": os.path.join(os.environ.get("YTCAST_STATE", "."), "yt-cache"),
+        # Not every language's machine translation of the captions: thousands of addresses built for nothing.
+        "extractor_args": {"youtube": {"skip": ["translated_subs"], **youtube}},
+        "js_runtimes": {"node": {"path": os.environ["NODE"]} if os.environ.get("NODE") else {}}})
+
+# The HLS stream (what is played) comes from the visionOS client alone, and that client needs no
+# JavaScript: asked alone, yt-dlp skips the TV client and its puzzle, which took most of the time
+# (about 5 s a video on the device, against 1 to 2). The defaults stay for a video it says nothing for.
+fast, full = _ydl(player_client=["visionos"]), _ydl()
+
+def _resolve(ydl, vid):
+    j = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False, process=False)
+    fmts = j.get("formats") or []
+    murl = next((f["manifest_url"] for f in fmts if f.get("manifest_url")), None)
+    # The sound alone, AAC in MP4, in the video's own language (for music played without its picture).
+    m4a = sorted((f for f in fmts if str(f.get("format_id", "")).split("-")[0] == "140" and f.get("url")),
+                 key=lambda f: -(f.get("language_preference") or 0))
+    return {"id": vid, "title": j.get("title"), "duration": j.get("duration"), "manifest_url": murl,
+            "artist": j.get("artist") or j.get("creator") or j.get("channel") or j.get("uploader"),
+            "audio_url": m4a[0]["url"] if m4a else None}
+
 for line in sys.stdin:
     vid = line.strip()
     try:
-        j = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
-        murl = next((f["manifest_url"] for f in j.get("formats", []) if f.get("manifest_url")), None)
-        out = {"id": vid, "title": j.get("title"), "duration": j.get("duration"), "manifest_url": murl}
+        out = _resolve(fast, vid)
+        if not out["manifest_url"]:
+            out = _resolve(full, vid)
     except Exception as e:
-        out = {"id": vid, "error": str(e)[:300]}
+        try:
+            out = _resolve(full, vid)
+        except Exception as e:
+            out = {"id": vid, "error": str(e)[:300]}
     print(json.dumps(out), flush=True)

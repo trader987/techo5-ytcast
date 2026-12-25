@@ -35,23 +35,62 @@ async function bridge(p, body) {
   return j;
 }
 
-// yt-dlp kept running: one id in, one JSON line out, in order.
-const resolver = spawn(process.env.YTCAST_PYTHON ?? "python3", [path.join(import.meta.dirname, "resolver.py")], { stdio: ["pipe", "pipe", "inherit"] });
-resolver.on("exit", (code) => { log("the resolver stopped", code); process.exit(1); });
-const answers = [];
-readline.createInterface({ input: resolver.stdout }).on("line", (line) => {
-  const a = answers.shift();
-  if (a) a(JSON.parse(line));
-});
-function ytdlp(id) {
-  return new Promise((done) => { answers.push(done); resolver.stdin.write(id + "\n"); });
+// YouTube's player API asked directly, as its visionOS app asks it: one request (about 0.1 s) gives the
+// HLS stream and the sound alone, and that app needs no puzzle solved (yt-dlp asks it the same way,
+// but took 2.5 s a video on the device to do it). It wants a visitor id, fetched once and kept.
+const VISION_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+const VISION = { clientName: "VISIONOS", clientVersion: "1.02", deviceMake: "Apple", deviceModel: "RealityDevice17,1",
+  userAgent: VISION_UA, osName: "visionOS", osVersion: "26.5.23O471" };
+let visitor = null, visitorAt = 0;
+async function visitorID() {
+  if (visitor && Date.now() - visitorAt < 6 * 3600 * 1000) return visitor;
+  const t = await (await fetch("https://www.youtube.com/sw.js_data", { headers: { "User-Agent": VISION_UA }, signal: AbortSignal.timeout(10000) })).text();
+  visitor = t.match(/"(Cg[t-z][A-Za-z0-9_%-]{10,})"/)?.[1] ?? null;
+  visitorAt = Date.now();
+  return visitor;
+}
+async function vision(id) {
+  const vd = await visitorID();
+  if (!vd) throw new Error("no visitor id");
+  const r = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
+    method: "POST", signal: AbortSignal.timeout(10000),
+    headers: { "Content-Type": "application/json", "User-Agent": VISION_UA, "X-YouTube-Client-Name": "101",
+      "X-YouTube-Client-Version": VISION.clientVersion, "X-Goog-Visitor-Id": vd, Origin: "https://www.youtube.com" },
+    body: JSON.stringify({ context: { client: { ...VISION, visitorData: vd } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
+  });
+  const j = await r.json();
+  const sd = j.streamingData;
+  if (j.playabilityStatus?.status !== "OK" || !sd?.hlsManifestUrl) {
+    if (j.playabilityStatus?.status === "LOGIN_REQUIRED") visitor = null; // a fresh one next time
+    throw new Error(`${j.playabilityStatus?.status} ${j.playabilityStatus?.reason ?? ""}`.trim());
+  }
+  const m4a = (sd.adaptiveFormats ?? []).filter((f) => f.itag === 140 && f.url)
+    .sort((a, b) => (b.audioTrack?.audioIsDefault ?? true) - (a.audioTrack?.audioIsDefault ?? true));
+  const v = j.videoDetails ?? {};
+  return { title: v.title, duration: +v.lengthSeconds || 0, artist: v.author, manifest_url: sd.hlsManifestUrl, audio_url: m4a[0]?.url };
 }
 
-// Warmed up at the start, so the first cast does not pay for loading yt-dlp and preparing YouTube's
-// player; again every 6 hours, so a new player YouTube puts out is prepared before a cast needs it.
-const warm = () => { const t = Date.now(); ytdlp("jNQXAC9IVRw").then((j) => log(`warmed up in ${Date.now() - t} ms${j.error ? ": " + j.error : ""}`)); };
-warm();
-setInterval(warm, 6 * 3600 * 1000);
+// yt-dlp, kept running once needed: one id in, one JSON line out, in order. Only for a video the
+// visionOS request says nothing for; started on the first, so the device does not hold Python otherwise.
+let resolver = null;
+const answers = [];
+function ytdlp(id) {
+  if (!resolver) {
+    resolver = spawn(process.env.YTCAST_PYTHON ?? "python3", [path.join(import.meta.dirname, "resolver.py")], { stdio: ["pipe", "pipe", "inherit"] });
+    resolver.on("exit", (code) => { log("the resolver stopped", code); resolver = null; for (const a of answers.splice(0)) a({ error: "the resolver stopped" }); });
+    readline.createInterface({ input: resolver.stdout }).on("line", (line) => { answers.shift()?.(JSON.parse(line)); });
+  }
+  return new Promise((done) => { answers.push(done); resolver.stdin.write(id + "\n"); });
+}
+async function lookup(id) {
+  try {
+    return await vision(id);
+  } catch (e) {
+    log(`${id}: the visionOS request failed (${e.message}), asking yt-dlp`);
+    return ytdlp(id);
+  }
+}
+visitorID().then((v) => log(v ? "visitor id ready" : "no visitor id yet"), (e) => log("visitor id:", e.message));
 
 // What a video is: its picture (the best H.264 up to 720p, up to 30 frames a second first: the device
 // shows 30 at most) and its original sound, as YouTube's HLS media playlists. Kept 4 hours: the
@@ -60,8 +99,8 @@ const resolved = new Map();
 const KEEP = 4 * 3600 * 1000;
 async function resolve(id) {
   const t0 = Date.now();
-  const j = await ytdlp(id);
-  if (j.error || !j.manifest_url) { log("yt-dlp failed:", j.error ?? "no HLS"); return null; }
+  const j = await lookup(id);
+  if (j.error || !j.manifest_url) { log("no stream:", j.error ?? "no HLS"); return null; }
   const lines = (await (await fetch(j.manifest_url)).text()).split("\n");
   let best = -1, bestH = 0, bestSlow = false, group = "";
   for (let i = 0; i < lines.length; i++) {
@@ -77,7 +116,7 @@ async function resolve(id) {
   const original = audio.filter((l) => /NAME="[^"]*original"/.test(l));
   const track = (original.length ? original : audio.filter((l) => l.includes("DEFAULT=YES")).concat(audio))[0];
   const r = {
-    title: j.title ?? id, duration: j.duration ?? 0, at: Date.now(),
+    title: j.title ?? id, artist: j.artist ?? "", duration: j.duration ?? 0, at: Date.now(), m4a: j.audio_url ?? "",
     video: new URL(lines[best + 1].trim(), j.manifest_url).href,
     audio: track ? new URL(track.match(/URI="([^"]+)"/)[1], j.manifest_url).href : "",
   };
@@ -95,6 +134,13 @@ function resolveOnce(id) {
     resolving.set(id, p);
   }
   return p;
+}
+
+// YTCAST_RESOLVE=<id> resolves one video, says what it found and stops: for trying it by hand.
+if (process.env.YTCAST_RESOLVE) {
+  const r = await resolveOnce(process.env.YTCAST_RESOLVE);
+  console.log(JSON.stringify(r && { ...r, video: r.video.slice(0, 60), audio: r.audio.slice(0, 60), m4a: r.m4a.slice(0, 60) }));
+  process.exit(r ? 0 : 1);
 }
 
 class DevicePlayer extends Player {
