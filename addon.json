@@ -1,0 +1,11 @@
+{
+  "id": "techo5-ytcast",
+  "version": "0.1.0",
+  "command": ["techo5-ytcast"],
+  "ports": [{"proto": "tcp", "port": 8009, "why": "YouTube and YouTube Music apps cast to it (DIAL)"}],
+  "root": false,
+  "memory_mb": 400,
+  "api": 1,
+  "capabilities": ["media", "volume.set", "device.state", "dial"],
+  "files": ["runtime.tar.gz"]
+}
