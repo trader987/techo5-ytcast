@@ -154,11 +154,17 @@ class DevicePlayer extends Player {
     const r = await resolveOnce(video.id);
     if (!r) return false;
     try {
-      const p = { kind: "video", url: r.video, title: r.title };
-      if (r.audio) p.audio_url = r.audio;
+      // YouTube Music is music: its sound alone on the speaker, shown in the strip under the clock as
+      // the radio and AirPlay are, with no picture. YouTube's own videos play full screen.
+      const music = video.client?.key === "YTMUSIC" && (r.m4a || r.audio);
+      const p = music
+        ? { kind: "audio", url: r.m4a || r.audio, title: r.title, artist: r.artist.replace(/ - Topic$/, "") }
+        : { kind: "video", url: r.video, title: r.title };
+      if (!music && r.audio) p.audio_url = r.audio;
       if (position > 0) p.start_ms = Math.round(position * 1000);
       const started = await bridge("/play", p);
-      this.id = video.id; this.media = started.media; this.duration = r.duration;
+      this.id = video.id; this.client = video.client; this.media = started.media; this.duration = r.duration;
+      log(`${music ? "audio" : "video"} ${video.id} from ${video.client?.name ?? "?"}`);
     } catch (e) { log("play:", e.message); return false; }
     // What comes next in the phone's queue (or YouTube's autoplay), resolved ahead so it starts at once.
     setTimeout(() => {
@@ -176,7 +182,7 @@ class DevicePlayer extends Player {
     try { await bridge("/seek", { position_ms: Math.round(position * 1000) }); return true; }
     catch (e) {
       log("seek:", e.message, "- playing it again from there");
-      return this.id ? this.doPlay({ id: this.id }, position) : false;
+      return this.id ? this.doPlay({ id: this.id, client: this.client }, position) : false;
     }
   }
   async #act(p) { try { await bridge(p, {}); return true; } catch (e) { log(p, e.message); return false; } }
