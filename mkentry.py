@@ -11,7 +11,7 @@ man = json.load(open(os.path.join(out, "addon.json")))
 entry = {
     "id": man["id"], "name": "YouTube cast", "author": "trader987",
     "summary": "Cast from the YouTube and YouTube Music apps to this screen.",
-    "repo": "https://github.com/trader987/techo5",
+    "repo": "https://github.com/trader987/techo5-ytcast",
     "versions": [{
         "version": man["version"],
         "min_techo5": {"show": "v1.6.73"},
