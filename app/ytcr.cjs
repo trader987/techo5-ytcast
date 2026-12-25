@@ -32240,6 +32240,7 @@ var require_node_persist = __commonJS({
 // bundle-entry.mjs
 var bundle_entry_exports = {};
 __export(bundle_entry_exports, {
+  DefaultPlaylistRequestHandler: () => DefaultPlaylistRequestHandler_default,
   PLAYER_STATUSES: () => PLAYER_STATUSES,
   Player: () => Player_default,
   default: () => dist_default
@@ -71708,7 +71709,8 @@ var DefaultPlaylistRequestHandler = class extends PlaylistRequestHandler_default
       throw Error("DefaultPlaylistRequestHandler not initialized");
     }
     this.logger.debug("[yt-cast-receiver] DefaultPlaylistRequestHandler.getPreviousNextVideos:", target);
-    await this.markWatched(target);
+    // ytcast: markWatched is not called: as built it never sends the watch ping (it always ends in "No
+    // playback tracking URL found"), and its /player call held every /next up.
     try {
       const endpoint = __classPrivateFieldGet7(this, _DefaultPlaylistRequestHandler_instances, "m", _DefaultPlaylistRequestHandler_createInnertubeEndpoint).call(this, target, true);
       __classPrivateFieldGet7(this, _DefaultPlaylistRequestHandler_instances, "m", _DefaultPlaylistRequestHandler_configureInnertubeContext).call(this, target, "tv");
@@ -71794,14 +71796,22 @@ var DefaultPlaylistRequestHandler = class extends PlaylistRequestHandler_default
       this.logger.warn(`[yt-cast-receiver] DefaultPlaylistRequestHandler failed to mark video ${video.id} as watched:`, error2);
     }
   }
+  // ytcast: the session with YouTube made ahead, at start, rather than at the first phone's first song.
+  async warm() {
+    await __classPrivateFieldGet7(this, _DefaultPlaylistRequestHandler_instances, "m", _DefaultPlaylistRequestHandler_init).call(this);
+  }
   // Overrides
+  // ytcast: the session with YouTube is kept when a phone leaves. Making it again (Innertube.create) held
+  // Node for 6-8 s on the device at the next phone's first song, long enough for the phone to give up and
+  // leave again; and a reset while one was being made left it half made ("reading 'session'" of null).
   reset() {
-    __classPrivateFieldSet6(this, _DefaultPlaylistRequestHandler_innertube, null, "f");
   }
 };
 _DefaultPlaylistRequestHandler_innertube = /* @__PURE__ */ new WeakMap(), _DefaultPlaylistRequestHandler_innertubeInitialClient = /* @__PURE__ */ new WeakMap(), _DefaultPlaylistRequestHandler_innertubeTVClient = /* @__PURE__ */ new WeakMap(), _DefaultPlaylistRequestHandler_innertubeMusicClient = /* @__PURE__ */ new WeakMap(), _DefaultPlaylistRequestHandler_getConnectedSendersFn = /* @__PURE__ */ new WeakMap(), _DefaultPlaylistRequestHandler_instances = /* @__PURE__ */ new WeakSet(), _DefaultPlaylistRequestHandler_init = async function _DefaultPlaylistRequestHandler_init2() {
   if (!__classPrivateFieldGet7(this, _DefaultPlaylistRequestHandler_innertube, "f")) {
-    __classPrivateFieldSet6(this, _DefaultPlaylistRequestHandler_innertube, await node_default.create(), "f");
+    // ytcast: without YouTube's player script (only /next is asked here): fetching and parsing it is
+    // what made the session slow to make on the device.
+    __classPrivateFieldSet6(this, _DefaultPlaylistRequestHandler_innertube, await node_default.create({ retrieve_player: false }), "f");
     __classPrivateFieldSet6(this, _DefaultPlaylistRequestHandler_innertubeInitialClient, { ...__classPrivateFieldGet7(this, _DefaultPlaylistRequestHandler_innertube, "f").session.context.client }, "f");
     __classPrivateFieldSet6(this, _DefaultPlaylistRequestHandler_innertubeTVClient, {
       ...__classPrivateFieldGet7(this, _DefaultPlaylistRequestHandler_innertube, "f").session.context.client,

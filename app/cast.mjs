@@ -222,7 +222,7 @@ class DevicePlayer extends Player {
     // A skip is the receiver's stop, then play: the stop held back (doStop) is dropped, so the device
     // takes the play as the queue's next track, over what still plays.
     clearTimeout(this.stopping); this.stopping = null;
-    this.asked = Date.now(); this.heard = false;
+    this.asked = Date.now();
     const r = await resolveOnce(video.id, this.music || video.client?.key === "YTMUSIC");
     if (!r) return false;
     try {
@@ -236,6 +236,7 @@ class DevicePlayer extends Player {
       if (position > 0) p.start_ms = Math.round(position * 1000);
       const started = await bridge("/play", p);
       this.id = video.id; this.client = video.client; this.media = started.media; this.duration = r.duration;
+      this.heard = false; // measured from here on, on the new media (not the one it replaces)
       log(`${music ? "audio" : "video"} ${video.id} from ${video.client?.name ?? "?"}`);
     } catch (e) { log("play:", e.message); return false; }
     return true;
@@ -329,6 +330,10 @@ receiver.on("error", (e) => log("error", e));
 await receiver.start();
 await bridge("/dial", { port: DIAL_PORT, path: "/ytcr/ssdp/device-desc.xml", uuid });
 log(`"${NAME}" is on the network to cast to`);
+{
+  const t0 = Date.now(), h = player.queue.requestHandler;
+  h?.warm?.().then(() => log(`the session for the queue's neighbours made in ${Date.now() - t0} ms`), (e) => log("the session for the queue's neighbours:", e?.message ?? e));
+}
 const shutdown = async () => { try { await receiver.stop(); } catch { /* going anyway */ } process.exit(0); };
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
