@@ -26,7 +26,7 @@ The screen shows up in the apps' Cast list by itself (DIAL), with no pairing cod
 
 An echod with the add-on API this uses: `media.play` with `audio_url`, `artist`, `start_ms` for audio,
 `skip` and `stream`; `media.seek`; the `media.skip` event; `dial.advertise`. As of now these are on the
-`yt-cast` branch of [trader987/techo5](https://github.com/trader987/techo5/tree/yt-cast), not yet in
+`topic/addon-media` branch of [trader987/techo5](https://github.com/trader987/techo5/tree/topic/addon-media) (with `topic/video-sheet` for the settings over a video), not yet in
 TECHO5 itself. The add-on is built for 32-bit ARM (armv7), as the device's echod is, and needs about 150 MB
 of storage, plus the room TECHO5 keeps free for updates.
 
