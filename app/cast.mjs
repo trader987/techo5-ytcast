@@ -103,9 +103,24 @@ visitorID().then((v) => log(v ? "visitor id ready" : "no visitor id yet"), (e) =
 // addresses last about 6.
 const resolved = new Map();
 const KEEP = 4 * 3600 * 1000;
-async function resolve(id) {
+// avcProfile is ffmpeg's name for an H.264 profile from an HLS CODECS entry ("avc1.4D401F": Main).
+function avcProfile(codec) {
+  const m = codec.match(/^avc1\.([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})/);
+  if (!m) return "";
+  const idc = parseInt(m[1], 16), flags = parseInt(m[2], 16);
+  return { 66: flags & 0x40 ? "Constrained Baseline" : "Baseline", 77: "Main", 88: "Extended", 100: "High" }[idc] ?? "";
+}
+
+async function resolve(id, music) {
   const t0 = Date.now();
   const j = await lookup(id);
+  // Music needs its sound alone, which the player's answer has: the HLS playlist is not fetched.
+  if (music && !j.error && j.audio_url) {
+    const r = { title: j.title ?? id, artist: j.artist ?? "", duration: j.duration ?? 0, at: Date.now(), m4a: j.audio_url, video: "", audio: "" };
+    log(`${id} "${r.title}", its sound alone, in ${Date.now() - t0} ms`);
+    resolved.set(id + "|music", r);
+    return r;
+  }
   if (j.error || !j.manifest_url) { log("no stream:", j.error ?? "no HLS"); return null; }
   const lines = (await (await fetch(j.manifest_url)).text()).split("\n");
   let best = -1, bestH = 0, bestSlow = false, group = "";
@@ -126,18 +141,27 @@ async function resolve(id) {
     video: new URL(lines[best + 1].trim(), j.manifest_url).href,
     audio: track ? new URL(track.match(/URI="([^"]+)"/)[1], j.manifest_url).href : "",
   };
+  // What the picture is, as the playlist says: the device starts it without asking (media.play stream).
+  const inf = lines[best], codecs = inf.match(/CODECS="([^"]*)"/)?.[1].split(",") ?? [];
+  const size = inf.match(/RESOLUTION=(\d+)x(\d+)/), fps = parseFloat(inf.match(/FRAME-RATE=([\d.]+)/)?.[1] ?? "0");
+  if (size && fps > 0) {
+    r.stream = { codec: "h264", profile: avcProfile(codecs.find((c) => c.startsWith("avc1")) ?? ""), width: +size[1], height: +size[2], fps,
+      duration_ms: Math.round((j.duration ?? 0) * 1000), audio_codec: r.audio || codecs.some((c) => c.startsWith("mp4a")) ? "aac" : "" };
+    if (!r.stream.profile) delete r.stream.profile;
+  }
   log(`${id} "${r.title}" ${bestH}p${bestSlow ? "30" : "60"}, sound ${track?.match(/NAME="([^"]*)"/)?.[1]} of ${audio.length}, in ${Date.now() - t0} ms`);
   resolved.set(id, r);
   return r;
 }
 const resolving = new Map();
-function resolveOnce(id) {
-  const r = resolved.get(id);
+function resolveOnce(id, music = false) {
+  const r = resolved.get(id) ?? (music ? resolved.get(id + "|music") : undefined);
   if (r && Date.now() - r.at < KEEP) return Promise.resolve(r);
-  let p = resolving.get(id);
+  const key = music ? id + "|music" : id;
+  let p = resolving.get(key) ?? (music ? resolving.get(id) : undefined);
   if (!p) {
-    p = resolve(id).finally(() => resolving.delete(id));
-    resolving.set(id, p);
+    p = resolve(id, music).finally(() => resolving.delete(key));
+    resolving.set(key, p);
   }
   return p;
 }
@@ -145,7 +169,7 @@ function resolveOnce(id) {
 // YTCAST_RESOLVE=<id> resolves one video, says what it found and stops: for trying it by hand.
 if (process.env.YTCAST_RESOLVE) {
   const r = await resolveOnce(process.env.YTCAST_RESOLVE);
-  console.log(JSON.stringify(r));
+  process.stdout.write(JSON.stringify(r) + "\n");
   process.exit(r ? 0 : 1);
 }
 
@@ -167,6 +191,27 @@ class DevicePlayer extends Player {
       }
       return update(message, client);
     };
+    // The queue's neighbours arrive behind the play (ytcr.cjs, __ytcastRefreshBehind): then the phone is
+    // told (its previous and next buttons), and what comes next is resolved ahead so it starts at once.
+    q.on("ytcastRefreshed", () => {
+      this.notifyExternalStateChange().catch(() => {});
+      const s = q.getState();
+      const next = s.next ?? s.autoplay;
+      if (next && next.id !== this.id) resolveOnce(next.id, this.music);
+    });
+    q.on("ytcastRefreshFailed", (e) => log("the queue's neighbours:", e?.message ?? e));
+  }
+
+  // skip is next or previous, from the device or a track's end: while the queue is still asking YouTube
+  // what neighbours the video has, the receiver ignores both, so it waits for that (a few seconds at most).
+  async skip(command) {
+    if (this.queue.isUpdating) {
+      await new Promise((done) => {
+        const t = setTimeout(done, 6000);
+        this.queue.once("ytcastRefreshed", () => { clearTimeout(t); done(); });
+      });
+    }
+    return command === "previous" ? this.previous() : this.next();
   }
   state = { media: { state: "idle" }, volume: 50 };
   volume = { level: 50, muted: false };
@@ -175,7 +220,7 @@ class DevicePlayer extends Player {
   async doPlay(video, position) {
     log(`play ${video.id} at ${position}s`);
     this.asked = Date.now(); this.heard = false;
-    const r = await resolveOnce(video.id);
+    const r = await resolveOnce(video.id, this.music || video.client?.key === "YTMUSIC");
     if (!r) return false;
     try {
       // YouTube Music is music: its sound alone on the speaker, shown in the strip under the clock as
@@ -183,19 +228,13 @@ class DevicePlayer extends Player {
       const music = (this.music || video.client?.key === "YTMUSIC") && (r.m4a || r.audio);
       const p = music
         ? { kind: "audio", url: r.m4a || r.audio, title: r.title, artist: r.artist.replace(/ - Topic$/, ""), skip: true }
-        : { kind: "video", url: r.video, title: r.title };
+        : { kind: "video", url: r.video, title: r.title, ...(r.stream ? { stream: r.stream } : {}) };
       if (!music && r.audio) p.audio_url = r.audio;
       if (position > 0) p.start_ms = Math.round(position * 1000);
       const started = await bridge("/play", p);
       this.id = video.id; this.client = video.client; this.media = started.media; this.duration = r.duration;
       log(`${music ? "audio" : "video"} ${video.id} from ${video.client?.name ?? "?"}`);
     } catch (e) { log("play:", e.message); return false; }
-    // What comes next in the phone's queue (or YouTube's autoplay), resolved ahead so it starts at once.
-    setTimeout(() => {
-      const q = this.queue.getState();
-      const next = q.next ?? q.autoplay;
-      if (next && next.id !== this.id) resolveOnce(next.id);
-    }, 5000);
     return true;
   }
   async doPause() { return this.#act("/pause"); }
@@ -235,7 +274,7 @@ class DevicePlayer extends Player {
     for (const sk of s.skips ?? []) {
       if (sk.media !== this.media) continue;
       log(`${sk.command} from the device`);
-      (sk.command === "previous" ? this.previous() : this.next()).catch((e) => log(sk.command + ":", e.message));
+      this.skip(sk.command).catch((e) => log(sk.command + ":", e.message));
     }
     if (Date.now() - this.volumeAt > 3000 && Math.abs(s.volume - this.volume.level) >= 1) {
       this.volume = { level: Math.round(s.volume), muted: false };
@@ -248,7 +287,7 @@ class DevicePlayer extends Player {
     if (!this.media || m.media !== this.media || m.state === was.state && m.media === was.media) return;
     if (m.state === "stopped") {
       this.media = "";
-      if (m.reason === "ended") { log("ended: the next"); this.next().catch(() => {}); }
+      if (m.reason === "ended") { log("ended: the next"); this.skip("next").catch(() => {}); }
       else if (m.reason !== "replaced") this.notifyExternalStateChange(PLAYER_STATUSES.STOPPED).catch(() => {});
     } else if (m.state === "paused" && this.status === PLAYER_STATUSES.PLAYING) {
       this.notifyExternalStateChange(PLAYER_STATUSES.PAUSED).catch(() => {});

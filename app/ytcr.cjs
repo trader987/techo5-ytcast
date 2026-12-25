@@ -73032,7 +73032,7 @@ var Playlist4 = class extends import_events6.default {
         __classPrivateFieldSet12(this, _Playlist_current, null, "f");
       }
     }
-    await __classPrivateFieldGet13(this, _Playlist_instances, "m", _Playlist_refreshPreviousNext).call(this);
+    __ytcastRefreshBehind(this, __classPrivateFieldGet13(this, _Playlist_instances, "m", _Playlist_refreshPreviousNext));
     let event = null;
     if (data.eventDetails) {
       try {
@@ -73125,7 +73125,7 @@ var Playlist4 = class extends import_events6.default {
       return null;
     }
     __classPrivateFieldSet12(this, _Playlist_current, __classPrivateFieldGet13(this, _Playlist_previous, "f"), "f");
-    await __classPrivateFieldGet13(this, _Playlist_instances, "m", _Playlist_refreshPreviousNext).call(this);
+    __ytcastRefreshBehind(this, __classPrivateFieldGet13(this, _Playlist_instances, "m", _Playlist_refreshPreviousNext));
     return __classPrivateFieldGet13(this, _Playlist_current, "f");
   }
   /** @internal */
@@ -73134,7 +73134,7 @@ var Playlist4 = class extends import_events6.default {
       return null;
     }
     __classPrivateFieldSet12(this, _Playlist_current, __classPrivateFieldGet13(this, _Playlist_next, "f"), "f");
-    await __classPrivateFieldGet13(this, _Playlist_instances, "m", _Playlist_refreshPreviousNext).call(this);
+    __ytcastRefreshBehind(this, __classPrivateFieldGet13(this, _Playlist_instances, "m", _Playlist_refreshPreviousNext));
     return __classPrivateFieldGet13(this, _Playlist_current, "f");
   }
   getState() {
@@ -73227,6 +73227,13 @@ _Playlist_id = /* @__PURE__ */ new WeakMap(), _Playlist_videoIds = /* @__PURE__ 
     }
   }
 };
+// ytcast: what comes before and after the video (YouTube's /next, after marking it watched, and the
+// first time a session with YouTube) is asked for behind the play rather than before it: on the device it
+// took 1.5 to 2.5 s a skip, and 8 s for the first video. The playlist says when it has them
+// ("ytcastRefreshed"), for the phone to be told.
+function __ytcastRefreshBehind(playlist, refresh) {
+  refresh.call(playlist).then(() => playlist.emit("ytcastRefreshed"), (e) => playlist.emit("ytcastRefreshFailed", e));
+}
 var Playlist_default = Playlist4;
 
 // dist/lib/Player.js
