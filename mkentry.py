@@ -21,7 +21,7 @@ entry = {
         "files": {"arm": [dict(name="runtime.tar.gz", **pin("runtime.tar.gz"))]},
         "manifest": pin("addon.json"),
         "ports": man["ports"], "root": False,
-        "memory_mb": man["memory_mb"], "disk_mb": 300,
+        "memory_mb": man["memory_mb"], "disk_mb": 150,
     }],
 }
 json.dump(entry, open(os.path.join(out, "entry.json"), "w"), indent=2)
