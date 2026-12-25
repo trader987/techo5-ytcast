@@ -219,6 +219,9 @@ class DevicePlayer extends Player {
 
   async doPlay(video, position) {
     log(`play ${video.id} at ${position}s`);
+    // A skip is the receiver's stop, then play: the stop held back (doStop) is dropped, so the device
+    // takes the play as the queue's next track, over what still plays.
+    clearTimeout(this.stopping); this.stopping = null;
     this.asked = Date.now(); this.heard = false;
     const r = await resolveOnce(video.id, this.music || video.client?.key === "YTMUSIC");
     if (!r) return false;
@@ -239,7 +242,13 @@ class DevicePlayer extends Player {
   }
   async doPause() { return this.#act("/pause"); }
   async doResume() { return this.#act("/resume"); }
-  async doStop() { this.media = ""; return this.#act("/stop"); }
+  // doStop is held back a moment: the receiver stops before every next and previous, and a play that
+  // follows at once replaces what plays instead (doPlay). A stop of its own goes through after it.
+  async doStop() {
+    clearTimeout(this.stopping);
+    this.stopping = setTimeout(() => { this.stopping = null; this.media = ""; this.#act("/stop"); }, 1500);
+    return true;
+  }
   async doSeek(position) {
     log(`seek ${position}s`);
     try { await bridge("/seek", { position_ms: Math.round(position * 1000) }); return true; }

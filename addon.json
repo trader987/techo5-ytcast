@@ -1,6 +1,6 @@
 {
   "id": "techo5-ytcast",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "command": ["techo5-ytcast"],
   "ports": [{"proto": "tcp", "port": 8009, "why": "YouTube and YouTube Music apps cast to it (DIAL)"}],
   "root": false,
