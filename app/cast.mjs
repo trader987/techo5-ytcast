@@ -186,7 +186,7 @@ const receiver = new YouTubeCastReceiver(player, {
   // No store: a phone finds the screen over DIAL and pairs on each launch, and node-persist in the bundle
   // writes before it has set itself up.
   dataStore: false,
-  logLevel: process.env.YTCAST_DEBUG ? "debug" : "info",
+  logLevel: "debug", // while it is new: what the phone sends is in the log
 });
 receiver.on("senderConnect", (s) => log(`connected: ${s.name}`));
 receiver.on("senderDisconnect", (s) => log(`disconnected: ${s.name}`));
