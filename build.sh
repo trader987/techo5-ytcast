@@ -5,8 +5,8 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 base=${1:?usage: build.sh http://<laptop>:8766}
-rt=${RUNTIME_ROOT:?the Alpine root with python3 and nodejs (apk.static --arch armv7)}
-ytdlp=${YTDLP:?the yt-dlp zipapp}
+rt=${RUNTIME_ROOT:-$here/runtime/root}
+ytdlp=${YTDLP:-$here/runtime/yt-dlp}
 cd "$here"
 mkdir -p out
 GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags=-s -o out/techo5-ytcast-arm .
